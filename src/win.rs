@@ -49,6 +49,8 @@ const ID_EDIT: usize = 200;
 const ID_STARTUP: usize = 201;
 const ID_SCALE: usize = 202;
 const ID_SCALE_VALUE: usize = 207;
+const ID_TRANSPARENCY: usize = 208;
+const ID_TRANSPARENCY_VALUE: usize = 209;
 const ID_LIST: usize = 203;
 const ID_OPEN: usize = 204;
 const ID_TODO_LIST: usize = 210;
@@ -58,6 +60,7 @@ const WM_TODO_ACTION: u32 = WM_APP + 6;
 
 const SCALE_MIN: u32 = 75;
 const SCALE_MAX: u32 = 200;
+const TRANSPARENCY_MAX: u32 = 25;
 const TBM_GETPOS: u32 = WM_USER;
 const BG: u32 = 0x00303030;
 const FG: u32 = 0x00eeeeee;
@@ -520,7 +523,7 @@ unsafe fn dark_title_bar(hwnd: HWND) {
 unsafe fn paint_dark_control(hwnd: HWND, dc: HDC, id: usize) {
     let r = client(hwnd);
     let scale = |n: i32| (n * GetDpiForWindow(hwnd) as i32 / 96).max(1);
-    let background = CreateSolidBrush(if matches!(id, ID_STARTUP | ID_SCALE) {
+    let background = CreateSolidBrush(if matches!(id, ID_STARTUP | ID_SCALE | ID_TRANSPARENCY) {
         PANEL_BG
     } else {
         CONTROL_BG
@@ -538,7 +541,7 @@ unsafe fn paint_dark_control(hwnd: HWND, dc: HDC, id: usize) {
         },
     );
     let mut label = r;
-    if id == ID_SCALE {
+    if matches!(id, ID_SCALE | ID_TRANSPARENCY) {
         let mut channel: RECT = zeroed();
         let mut thumb: RECT = zeroed();
         SendMessageW(hwnd, TBM_GETCHANNELRECT, 0, &mut channel as *mut _ as isize);
@@ -727,6 +730,7 @@ struct App {
     settings: Cell<HWND>,
     library: Cell<HWND>,
     scale: Cell<u32>,
+    transparency: Cell<u32>,
     hidden: Cell<bool>,
     icon: HICON,
     taskbar_message: u32,
@@ -734,6 +738,20 @@ struct App {
 }
 
 impl App {
+    fn alpha(&self) -> u8 {
+        (255 * (100 - self.transparency.get().min(TRANSPARENCY_MAX)) / 100) as u8
+    }
+    unsafe fn set_transparency(&self, transparency: u32) -> crate::storage::Result<()> {
+        if transparency != self.transparency.get() {
+            self.store
+                .set_setting("transparency", &transparency.to_string())?;
+            self.transparency.set(transparency);
+            for hwnd in self.handles() {
+                SetLayeredWindowAttributes(hwnd, 0, self.alpha(), LWA_ALPHA);
+            }
+        }
+        Ok(())
+    }
     unsafe fn handles(&self) -> Vec<HWND> {
         self.windows.borrow().values().copied().collect()
     }
@@ -784,11 +802,12 @@ impl App {
         let data = NoteWindow::new(self.clone(), &note);
         let rect = visible_rect(&note);
         let hwnd = CreateWindowExW(
-            if self.inspect_windows {
-                WS_EX_APPWINDOW
-            } else {
-                WS_EX_TOOLWINDOW
-            },
+            WS_EX_LAYERED
+                | if self.inspect_windows {
+                    WS_EX_APPWINDOW
+                } else {
+                    WS_EX_TOOLWINDOW
+                },
             wide(NOTE_CLASS).as_ptr(),
             wide(&format!("Note {} · {APP}", note.id)).as_ptr(),
             WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN,
@@ -809,6 +828,8 @@ impl App {
             return;
         }
         self.windows.borrow_mut().insert(note.id, hwnd);
+        // A layered window stays invisible until its alpha has been set.
+        SetLayeredWindowAttributes(hwnd, 0, self.alpha(), LWA_ALPHA);
         ShowWindow(
             hwnd,
             if self.hidden.get() {
@@ -2063,7 +2084,7 @@ impl Panel {
             null(),
         );
         SendMessageW(child, WM_SETFONT, self.font.get() as usize, 1);
-        if class == "BUTTON" || id == ID_SCALE {
+        if class == "BUTTON" || matches!(id, ID_SCALE | ID_TRANSPARENCY) {
             SetWindowSubclass(child, Some(dark_control_proc), id, 0);
         }
         if class == "LISTBOX" {
@@ -2169,7 +2190,38 @@ impl Panel {
                     64,
                     28,
                 );
-                self.label(hwnd, "Changes take effect immediately.", 24, 203, 310, 24);
+                self.label(hwnd, "Transparency", 24, 196, 310, 26);
+                let transparency = self.control(
+                    hwnd,
+                    "msctls_trackbar32",
+                    "Transparency",
+                    WS_TABSTOP | TBS_NOTICKS,
+                    ID_TRANSPARENCY,
+                    24,
+                    226,
+                    235,
+                    32,
+                );
+                SendMessageW(transparency, TBM_SETRANGEMIN, 0, 0);
+                SendMessageW(transparency, TBM_SETRANGEMAX, 0, TRANSPARENCY_MAX as isize);
+                SendMessageW(
+                    transparency,
+                    TBM_SETPOS,
+                    1,
+                    self.app.transparency.get() as isize,
+                );
+                self.control(
+                    hwnd,
+                    "STATIC",
+                    &format!("{} %", self.app.transparency.get()),
+                    0,
+                    ID_TRANSPARENCY_VALUE,
+                    272,
+                    230,
+                    64,
+                    28,
+                );
+                self.label(hwnd, "Changes take effect immediately.", 24, 283, 310, 24);
             }
             PanelKind::Library => {
                 self.label(hwnd, "MY NOTES", 24, 20, 460, 28);
@@ -2240,7 +2292,7 @@ unsafe fn show_panel(app: Rc<App>, kind: PanelKind) {
         left: 0,
         top: 0,
         right: scale(if compact { 360 } else { 512 }),
-        bottom: scale(if compact { 248 } else { 510 }),
+        bottom: scale(if compact { 328 } else { 510 }),
     };
     AdjustWindowRectExForDpi(&mut r, style, 0, ex_style, dpi);
     let data = Box::new(Panel {
@@ -2358,6 +2410,18 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
                     }
                     Err(e) => error(hwnd, e),
                 }
+            }
+            return 0;
+        }
+        WM_HSCROLL if l as HWND == GetDlgItem(hwnd, ID_TRANSPARENCY as i32) => {
+            let value = (SendMessageW(l as HWND, TBM_GETPOS, 0, 0) as u32).min(TRANSPARENCY_MAX);
+            SetWindowTextW(
+                GetDlgItem(hwnd, ID_TRANSPARENCY_VALUE as i32),
+                wide(&format!("{value} %")).as_ptr(),
+            );
+            InvalidateRect(l as HWND, null(), 0);
+            if let Err(e) = p.app.set_transparency(value) {
+                error(hwnd, e);
             }
             return 0;
         }
@@ -2689,6 +2753,13 @@ pub fn run() {
             .and_then(|s| s.parse().ok())
             .filter(|s| (SCALE_MIN..=SCALE_MAX).contains(s))
             .unwrap_or(100);
+        let transparency = store
+            .setting("transparency")
+            .ok()
+            .flatten()
+            .and_then(|s| s.parse().ok())
+            .filter(|t| *t <= TRANSPARENCY_MAX)
+            .unwrap_or(0);
         let icon = make_icon();
         let classes: [(&str, WNDPROC, i32); 3] = [
             (HOST_CLASS, Some(host_proc), 0),
@@ -2718,6 +2789,7 @@ pub fn run() {
             settings: Cell::new(null_mut()),
             library: Cell::new(null_mut()),
             scale: Cell::new(scale),
+            transparency: Cell::new(transparency),
             hidden: Cell::new(false),
             icon,
             taskbar_message: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
@@ -2878,6 +2950,7 @@ mod native_tests {
                 settings: Cell::new(null_mut()),
                 library: Cell::new(null_mut()),
                 scale: Cell::new(100),
+                transparency: Cell::new(0),
                 hidden: Cell::new(true),
                 icon: null_mut(),
                 taskbar_message: 0,
@@ -2967,6 +3040,21 @@ mod native_tests {
             assert_eq!(app.scale.get(), 137);
             assert_eq!(app.store.setting("scale").unwrap().as_deref(), Some("137"));
             assert_eq!(text(GetDlgItem(panel, ID_SCALE_VALUE as i32)), "137 %");
+            let transparency = GetDlgItem(panel, ID_TRANSPARENCY as i32);
+            assert!(!transparency.is_null());
+            SendMessageW(transparency, TBM_SETPOS, 1, 20);
+            SendMessageW(
+                panel,
+                WM_HSCROLL,
+                TB_THUMBTRACK as usize,
+                transparency as isize,
+            );
+            assert_eq!(app.transparency.get(), 20);
+            assert_eq!(app.alpha(), 204);
+            assert_eq!(
+                app.store.setting("transparency").unwrap().as_deref(),
+                Some("20")
+            );
             let screen = GetDC(null_mut());
             let dc = CreateCompatibleDC(screen);
             let bitmap = CreateCompatibleBitmap(screen, 400, 300);

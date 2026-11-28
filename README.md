@@ -93,6 +93,7 @@ Open **Settings** from the icon's menu next to the clock:
 
 - **Start with Windows** (on Linux, **Start when you log in**): makes your notes available when you sign in.
 - **Scale:** move the slider to enlarge or shrink the notes' text and controls. Changes take effect immediately.
+- **Transparency:** make notes up to 25% see-through so the desktop shows behind them.
 
 If you move the executable and use automatic startup, turn that option off and back on from the new location.
 

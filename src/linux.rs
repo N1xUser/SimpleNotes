@@ -14,6 +14,7 @@ use std::{
 const APP: &str = "SimpleNotes";
 const SCALE_MIN: u32 = 75;
 const SCALE_MAX: u32 = 200;
+const TRANSPARENCY_MAX: u32 = 25;
 const STATUS: [&str; 3] = ["Pending", "In progress", "Done"];
 const STATUS_COLOR: [(f64, f64, f64); 3] = [
     (
@@ -316,6 +317,7 @@ struct App {
     settings: RefCell<Option<gtk::Window>>,
     library: RefCell<Option<Rc<Library>>>,
     scale: Cell<u32>,
+    transparency: Cell<u32>,
     hidden: Cell<bool>,
     css: gtk::CssProvider,
     tray: RefCell<Option<ksni::blocking::Handle<TrayIcon>>>,
@@ -374,7 +376,7 @@ impl App {
             }
         };
         if !self.hidden.get() {
-            n.window.show();
+            n.show();
             if focus {
                 n.window.present();
             }
@@ -389,11 +391,33 @@ impl App {
             if hidden {
                 n.window.hide();
             } else {
-                n.window.show();
+                n.show();
             }
         }
         if let Some(tray) = self.tray.borrow().as_ref() {
             tray.update(|t| t.hidden = hidden);
+        }
+    }
+
+    fn opacity(&self) -> f64 {
+        1.0 - self.transparency.get().min(TRANSPARENCY_MAX) as f64 / 100.0
+    }
+
+    fn set_transparency(&self, transparency: u32) {
+        if transparency == self.transparency.get() {
+            return;
+        }
+        match self
+            .store
+            .set_setting("transparency", &transparency.to_string())
+        {
+            Ok(()) => {
+                self.transparency.set(transparency);
+                for n in self.notes() {
+                    n.window.set_opacity(self.opacity());
+                }
+            }
+            Err(e) => error(e),
         }
     }
 
@@ -653,8 +677,11 @@ impl NoteWindow {
         });
         n.connect(&header_events, &events, &close, &plus, &dots, &input_row);
         n.rescale();
-        n.window.show_all();
-        n.window.hide();
+        // Realize the contents only: hiding a mapped window makes the window
+        // manager drop its below/skip-taskbar state, and GTK does not restore it.
+        if let Some(child) = n.window.child() {
+            child.show_all();
+        }
         n.stack.set_visible_child_name("text");
         if note.todo {
             n.show_todo();
@@ -913,6 +940,22 @@ impl NoteWindow {
             }
         }
         false
+    }
+
+    /// Shows the note on the desktop layer, outside the taskbar and pager.
+    fn show(&self) {
+        let listed = self.app.upgrade().is_some_and(|a| a.inspect_windows);
+        self.window.set_keep_below(true);
+        self.window.set_skip_taskbar_hint(!listed);
+        self.window.set_skip_pager_hint(!listed);
+        if let Some(app) = self.app.upgrade() {
+            self.window.set_opacity(app.opacity());
+        }
+        self.window.show();
+        // Ask again once mapped, in case the window manager reset the state.
+        self.window.set_keep_below(true);
+        self.window.set_skip_taskbar_hint(!listed);
+        self.window.set_skip_pager_hint(!listed);
     }
 
     fn set_hover(&self, hovered: bool) {
@@ -1401,7 +1444,7 @@ fn show_settings(app: &Rc<App>) {
         window.present();
         return;
     }
-    let window = panel_window(app, "Settings · SimpleNotes", 360, 248);
+    let window = panel_window(app, "Settings · SimpleNotes", 360, 320);
     window.set_resizable(false);
     let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
     content.set_border_width(24);
@@ -1439,6 +1482,30 @@ fn show_settings(app: &Rc<App>) {
         }
     });
     row.pack_start(&scale, true, true, 0);
+    row.pack_start(&value, false, false, 0);
+    content.pack_start(&row, false, false, 0);
+    content.pack_start(&label("Transparency"), false, false, 0);
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let transparency = gtk::Scale::with_range(
+        gtk::Orientation::Horizontal,
+        0.0,
+        TRANSPARENCY_MAX as f64,
+        1.0,
+    );
+    transparency.set_draw_value(false);
+    transparency.set_value(app.transparency.get() as f64);
+    let value = gtk::Label::new(Some(&format!("{} %", app.transparency.get())));
+    value.set_width_chars(6);
+    let weak = Rc::downgrade(app);
+    let value_label = value.clone();
+    transparency.connect_value_changed(move |scale| {
+        let percent = (scale.value().round() as u32).min(TRANSPARENCY_MAX);
+        value_label.set_text(&format!("{percent} %"));
+        if let Some(app) = weak.upgrade() {
+            app.set_transparency(percent);
+        }
+    });
+    row.pack_start(&transparency, true, true, 0);
     row.pack_start(&value, false, false, 0);
     content.pack_start(&row, false, false, 0);
     content.pack_start(&label("Changes take effect immediately."), false, false, 0);
@@ -1713,6 +1780,13 @@ pub fn run() {
         ))
         }
     };
+    let transparency = store
+        .setting("transparency")
+        .ok()
+        .flatten()
+        .and_then(|s| s.parse().ok())
+        .filter(|t| *t <= TRANSPARENCY_MAX)
+        .unwrap_or(0);
     let scale = store
         .setting("scale")
         .ok()
@@ -1737,6 +1811,7 @@ pub fn run() {
         settings: RefCell::new(None),
         library: RefCell::new(None),
         scale: Cell::new(scale),
+        transparency: Cell::new(transparency),
         hidden: Cell::new(false),
         css: provider,
         tray: RefCell::new(None),

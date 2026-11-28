@@ -16,6 +16,24 @@ SimpleNotes is inspired by Windows Sticky Notes. It lets you keep reminders on y
 
 You can drag the icon out of the hidden icons menu if you prefer to keep it visible. No account or Internet connection is required.
 
+### On Linux
+
+SimpleNotes now runs natively on Linux and is tested on **Arch Linux** with KDE Plasma (Wayland). On Arch, install the build dependencies with:
+
+```sh
+sudo pacman -S --needed rust gtk3 base-devel
+```
+
+Then:
+
+1. On other distributions, install Rust and the GTK 3 development files (Arch: `gtk3`, Debian/Ubuntu: `libgtk-3-dev`, Fedora: `gtk3-devel`).
+2. Run `./build.sh` to build `dist/simplenotes`, or `./build.sh --install` to also copy it to `~/.local/bin` and add it to your application menu.
+3. Open SimpleNotes. Its yellow icon appears in the system tray; click it to open the menu.
+
+The tray icon uses the StatusNotifierItem standard, which KDE Plasma, Xfce, Cinnamon, and most other desktops support. GNOME needs the *AppIndicator and KStatusNotifierItem Support* extension.
+
+On Wayland, SimpleNotes runs through XWayland so that notes can keep their position and stay behind other windows; Wayland does not let applications do either. Your notes are stored in `~/.local/share/SimpleNotes`.
+
 ## A desktop with fewer distractions
 
 - **Notes stay in the background:** they remain on your desktop, behind other applications. Keep that part of the desktop visible to read or edit them.
@@ -73,7 +91,7 @@ Anything you are typing in the field at the bottom is also saved, even if you ha
 
 Open **Settings** from the icon's menu next to the clock:
 
-- **Start with Windows:** makes your notes available when you sign in.
+- **Start with Windows** (on Linux, **Start when you log in**): makes your notes available when you sign in.
 - **Scale:** move the slider to enlarge or shrink the notes' text and controls. Changes take effect immediately.
 
 If you move the executable and use automatic startup, turn that option off and back on from the new location.
@@ -107,4 +125,4 @@ SimpleNotes also creates daily backups and keeps up to 30. To protect your notes
 | **F2** on a selected task | Edit its name. |
 | **Tab** in a to-do list | Move between the list, the text field, and the button. |
 
-You can also copy, paste, and undo using the usual Windows shortcuts.
+You can also copy, paste, and undo using the usual shortcuts of your system.

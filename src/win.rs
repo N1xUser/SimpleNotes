@@ -2169,14 +2169,7 @@ impl Panel {
                     64,
                     28,
                 );
-                self.label(
-                    hwnd,
-                    "Changes take effect immediately.",
-                    24,
-                    203,
-                    310,
-                    24,
-                );
+                self.label(hwnd, "Changes take effect immediately.", 24, 203, 310, 24);
             }
             PanelKind::Library => {
                 self.label(hwnd, "MY NOTES", 24, 20, 460, 28);

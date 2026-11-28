@@ -83,7 +83,10 @@ impl Store {
         )?;
         let check: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
         if check != "ok" {
-            return Err(format!("The database needs recovery: {check}. The original files have been preserved.").into());
+            return Err(format!(
+                "The database needs recovery: {check}. The original files have been preserved."
+            )
+            .into());
         }
         Ok(Self {
             conn,
